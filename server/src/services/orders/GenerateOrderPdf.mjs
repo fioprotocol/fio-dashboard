@@ -1,3 +1,4 @@
+import escape from 'lodash/escape';
 import puppeteer from 'puppeteer';
 
 import Base from '../Base';
@@ -28,7 +29,33 @@ const ORDER_STATUS_LABEL_PDF = {
 const width = PRINT_SCREEN_PARAMS.default.width;
 const height = PRINT_SCREEN_PARAMS.default.height;
 
-const { mainUrl, fioBlocksTxUrl } = config;
+const mainUrl = escape(config.mainUrl);
+const fioBlocksTxUrl = escape(config.fioBlocksTxUrl);
+
+const fontFaceRules = `
+        @font-face {
+          font-family: 'Proxima Nova Regular';
+          src: url(data:font/truetype;charset=utf-8;base64,${ProximaNovaRegularBase64}) format('truetype');
+          font-weight: normal;
+          font-style: normal;
+        }
+        @font-face {
+          font-family: 'Proxima Nova Semibold';
+          src: url(data:font/truetype;charset=utf-8;base64,${ProximaNovaSemiboldBase64}) format('truetype');
+          font-weight: normal;
+          font-style: normal;
+        }
+        @font-face {
+          font-family: 'Proxima Nova Thin';
+          src: url(data:font/truetype;charset=utf-8;base64,${ProximaNovaThinBase64}) format('truetype');
+          font-weight: normal;
+          font-style: normal;
+        }
+      `;
+
+// The page is static: everything it needs is inlined as data URIs
+const CONTENT_SECURITY_POLICY =
+  "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'";
 
 export default class GenerateOrderPdf extends Base {
   static get validationRules() {
@@ -108,34 +135,21 @@ export default class GenerateOrderPdf extends Base {
         ],
       });
 
-      const fontFaceRulesString = `
-       @font-face {
-          font-family: 'Proxima Nova Regular';
-          src: url(data:font/truetype;charset=utf-8;base64,${ProximaNovaRegularBase64}) format('truetype');
-          font-weight: normal;
-          font-style: normal;
-        }
-        @font-face {
-          font-family: 'Proxima Nova Semibold';
-          src: url(data:font/truetype;charset=utf-8;base64,${ProximaNovaSemiboldBase64}) format('truetype');
-          font-weight: normal;
-          font-style: normal;
-        }
-        @font-face {
-          font-family: 'Proxima Nova Thin';
-          src: url(data:font/truetype;charset=utf-8;base64,${ProximaNovaThinBase64}) format('truetype');
-          font-weight: normal;
-          font-style: normal;
-        }
-      `;
-
       const page = await browser.newPage();
 
       // Set default navigation timeout
       await page.setDefaultNavigationTimeout(30000);
 
-      // Enable JavaScript explicitly
-      await page.setJavaScriptEnabled(true);
+      // The page is static, so it runs no scripts and loads no external resources
+      await page.setJavaScriptEnabled(false);
+      await page.setOfflineMode(true);
+      await page.setRequestInterception(true);
+      page.on('request', request => {
+        const isDataUri = request.url().startsWith('data:');
+        (isDataUri ? request.continue() : request.abort()).catch(err =>
+          logger.error('PDF page request handling error:', err),
+        );
+      });
 
       // Set viewport
       await page.setViewport({
@@ -144,55 +158,8 @@ export default class GenerateOrderPdf extends Base {
       });
 
       await page.setContent(htmlContent, {
-        waitUntil: ['domcontentloaded', 'networkidle0'], // Wait until network is idle
+        waitUntil: ['load', 'networkidle0'], // Wait for the inlined fonts and images
       });
-
-      await page.addStyleTag({
-        content: fontFaceRulesString,
-      });
-      // Wait for fonts and ensure JavaScript is running
-      /* eslint-disable no-undef, no-console */
-      const jsEnvironmentCheck = await page.evaluate(() => {
-        const report = {
-          jsEnabled: true,
-          browserFeatures: {},
-          errors: [],
-        };
-
-        try {
-          // Check document availability
-          report.browserFeatures.documentAvailable = typeof document !== 'undefined';
-
-          // Check if we can create and manipulate DOM
-          if (report.browserFeatures.documentAvailable) {
-            const testEl = document.createElement('div');
-            testEl.id = 'js-test-element';
-            testEl.textContent = 'JavaScript is working';
-            document.body.appendChild(testEl);
-            report.browserFeatures.domManipulation =
-              document.getElementById('js-test-element') !== null;
-            document.body.removeChild(testEl);
-          }
-
-          // Check fonts API
-          report.browserFeatures.fontsAPI = typeof document.fonts !== 'undefined';
-
-          // Browser information
-          if (typeof navigator !== 'undefined') {
-            report.userAgent = navigator.userAgent;
-            report.browserFeatures.cookiesEnabled = navigator.cookieEnabled;
-          }
-
-          return report;
-        } catch (error) {
-          report.jsEnabled = false;
-          report.errors.push(error.toString());
-          return report;
-        }
-      });
-
-      logger.info('Browser JavaScript environment check:', jsEnvironmentCheck);
-      /* eslint-enable no-undef, no-console */
 
       await page.emulateMediaType('screen');
 
@@ -313,8 +280,9 @@ export default class GenerateOrderPdf extends Base {
     <!DOCTYPE html>
     <html style="margin:0;width:${width};display:block;height:${height}">
     <head>
-    
+    <meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}">
     <style>
+      ${fontFaceRules}
       @media print {
         @page {
           size: ${width} ${height};
@@ -332,7 +300,7 @@ export default class GenerateOrderPdf extends Base {
         text-decoration: none;
       }
     </style>
-    <title>FIO App Order - ${order.number}</title>
+    <title>FIO App Order - ${escape(order.number)}</title>
     </head>
     <body style="margin:0;width:${width};display:block;height:${height}">
       <div style="display:flex;flex-direction:column;font-family:Proxima Nova Regular;font-size:16px;background-color:#ffffff;width:${width};height:${height}" data-reactroot="">
@@ -359,8 +327,8 @@ export default class GenerateOrderPdf extends Base {
                     ? 'border-bottom:0;padding:1rem 0 0 0'
                     : 'border-bottom:0.5px solid #474747'
                 };display:flex;justify-content:space-between">
-                  <div>${item.title}</div>
-                  <div>${item.value}</div>
+                  <div>${escape(item.title)}</div>
+                  <div>${escape(item.value)}</div>
                 </div>
               `,
                 )
@@ -378,8 +346,8 @@ export default class GenerateOrderPdf extends Base {
                     ? 'border-bottom:0;padding:1rem 0 0 0'
                     : 'border-bottom:0.5px solid #474747'
                 };display:flex;justify-content:space-between">
-                  <div>${item.title}</div>
-                  <div>${item.value}</div>
+                  <div>${escape(item.title)}</div>
+                  <div>${escape(item.value)}</div>
                 </div>
               `,
                 )
@@ -403,12 +371,12 @@ export default class GenerateOrderPdf extends Base {
                 <div style="width:100%;padding:1rem 0 0 0;border-bottom:0;display:flex;justify-content:space-between">
                   <div style="width:100%;display:flex;flex-direction:column">
                     <div style="width:100%;display:flex;flex-direction:row;justify-content:space-between">
-                      <div style="flex-basis:20%">${item.type}</div>
-                      <div style="flex-basis:34%;word-break:break-word">${
-                        item.description
-                      }</div>
-                      <div style="flex-basis:20%">${item.debit}</div>
-                      <div style="flex-basis:20%">${item.credit}</div>
+                      <div style="flex-basis:20%">${escape(item.type)}</div>
+                      <div style="flex-basis:34%;word-break:break-word">${escape(
+                        item.description,
+                      )}</div>
+                      <div style="flex-basis:20%">${escape(item.debit)}</div>
+                      <div style="flex-basis:20%">${escape(item.credit)}</div>
                     </div>
                     ${item.txIds
                       .map(
@@ -416,13 +384,12 @@ export default class GenerateOrderPdf extends Base {
                       <div style="margin-top:15px;display:flex;flex-direction:row;width:100%;justify-content:space-between">
                         <div style="flex-basis:20%">Transaction ID</div>
                         <a 
-                          href="${fioBlocksTxUrl}${txId}" 
+                          href="${fioBlocksTxUrl}${escape(txId)}" 
                           target="_blank" 
                           rel="noreferrer" 
                           style="flex-basis:78%;display:inline-block;word-break:break-all;color:#0000EE;text-decoration:underline;"
-                          onclick="window.open('${fioBlocksTxUrl}${txId}', '_blank')"
                         >
-                          ${fioBlocksTxUrl}${txId}
+                          ${fioBlocksTxUrl}${escape(txId)}
                         </a>
                       </div>
                     `,
@@ -440,7 +407,6 @@ export default class GenerateOrderPdf extends Base {
             target="_blank" 
             rel="noopener noreferrer" 
             style="display:block;padding-top:30px;margin-top:30px;border-top:1px solid #c9c9c9;color:#0000EE;text-decoration:underline;"
-            onclick="window.open('${mainUrl}terms-of-service', '_blank')"
           >
             Terms of Service (${mainUrl}terms-of-service)
           </a>
