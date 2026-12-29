@@ -112,7 +112,7 @@ export class FioAccountProfile extends Base {
     const freeDomainOwners = await FioAccountProfile.findAll({
       where: {
         domains: {
-          [Sequelize.Op.contains]: [...domains],
+          [Sequelize.Op.overlap]: [...domains],
         },
       },
     });
