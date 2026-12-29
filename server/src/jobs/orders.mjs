@@ -1346,7 +1346,17 @@ class OrdersJob extends CommonJob {
             const isAllowedAction =
               action === GenericAction.renewFioDomain ||
               action === GenericAction.addBundledTransactions;
-            if (isDuplicateTxError(result) && isPaid && isAllowedAction) {
+            // The user already has the tokens for this signed tx. Do not send them again or refund
+            const isDuplicateWithTokensSent =
+              isDuplicateTxError(result) &&
+              hasSignedTx &&
+              orderItem.processor !== Payment.PROCESSOR.FIO;
+            if (
+              isDuplicateTxError(result) &&
+              isPaid &&
+              isAllowedAction &&
+              !isDuplicateWithTokensSent
+            ) {
               const currentRetries = await getDuplicateRetryCount(
                 blockchainTransactionId,
               );
@@ -1386,7 +1396,10 @@ class OrdersJob extends CommonJob {
             await this.handleFail(orderItem, notes, { code, ...errorData });
 
             // Refund order payment for fio action. Do not refund if system sent tokens to user's wallet to execute signed tx
-            if (code !== ERROR_CODES.SINGED_TX_XTOKENS_REFUND_SKIP) {
+            if (
+              code !== ERROR_CODES.SINGED_TX_XTOKENS_REFUND_SKIP &&
+              !isDuplicateWithTokensSent
+            ) {
               // If we skipped the inline ACTION_REFUND inside executeOrderItemAction due to duplicate handling,
               // and we have reached max retries, create the ACTION_REFUND here as well for accounting symmetry.
               if (isDuplicateTxError(result) && isPaid) {
