@@ -1,5 +1,7 @@
 import { FIOSDK } from '@fioprotocol/fiosdk';
 
+import { isValidTimeZone } from '../utils/time-zone.mjs';
+
 const validationSdk = new FIOSDK();
 
 export default {
@@ -16,6 +18,13 @@ export default {
     return function(value) {
       if (value === undefined || value === null || value === '') return;
       if (!validationSdk.validateFioPublicKey(value)) return 'NOT_VALID_FIO_PUBLIC_KEY';
+    };
+  },
+  // Drops an unknown time zone instead of failing, so it never blocks a sign in
+  time_zone() {
+    return function(value, params, outputArr) {
+      if (value === undefined || value === null || value === '') return;
+      if (!isValidTimeZone(value)) outputArr.push(undefined);
     };
   },
   edge_wallet_id() {

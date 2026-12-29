@@ -78,6 +78,10 @@ export default class Renew extends Base {
       fioAddress
         ? FIOSDK.isFioAddressValid(normalizedFioHandle)
         : FIOSDK.isFioDomainValid(fioDomain);
+
+      if (fioAddress && !(await fioApi.validateFioAddress(fioAddress, fioDomain))) {
+        throw new Error('Invalid FIO Address');
+      }
     } catch (e) {
       return generateErrorResponse(this.res, {
         error: `Invalid ${type}`,

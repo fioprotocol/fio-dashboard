@@ -58,6 +58,7 @@ import {
   isDuplicateTxError,
   rescheduleItemReady,
   getDuplicateRetryCount,
+  hasFreePartnerFioHandle,
 } from '../utils/jobs/orders.mjs';
 
 const ERROR_CODES = {
@@ -273,6 +274,14 @@ class OrdersJob extends CommonJob {
       const payment = await Payment.findOne({
         where: { id: orderItemProps.paymentId },
       });
+
+      // FIO orders are paid by the user directly on chain, so there is nothing to give back
+      if (payment.processor === Payment.PROCESSOR.FIO) {
+        logger.info(
+          `REFUND SKIPPED ORDER ITEM ${orderItemProps.id}. ${Payment.PROCESSOR.FIO} payment`,
+        );
+        return;
+      }
 
       let price;
       let nativePrice = null;
@@ -1114,7 +1123,18 @@ class OrdersJob extends CommonJob {
           paidPermission,
         } = orderItem;
 
-        const hasSignedTx = data && !!data.signedTx;
+        let hasSignedTx = data && !!data.signedTx;
+
+        // In card and crypto orders we send FIO tokens to the user to execute a signed tx.
+        // The user did not pay for a free item, so the system registers it without tokens transfer
+        if (
+          hasSignedTx &&
+          (!price || price === '0') &&
+          orderItem.processor !== Payment.PROCESSOR.FIO
+        ) {
+          hasSignedTx = false;
+          orderItem.data = { ...data, signedTx: null };
+        }
 
         this.postMessage(`Processing item id - ${id}`);
 
@@ -1236,6 +1256,19 @@ class OrdersJob extends CommonJob {
           // Check if fee/roe changed and handle changes
           if (!useDomainOwnerAuthParams) await this.checkPriceChanges(orderItem, roe);
 
+          const isFreePartnerFioHandle =
+            useDomainOwnerAuthParams && (!price || price === '0');
+
+          // One free FIO Handle per user on each partner domain
+          if (isFreePartnerFioHandle && (await hasFreePartnerFioHandle(orderItem))) {
+            logger.error(USER_HAS_FREE_ERROR);
+
+            await this.handleFail(orderItem, USER_HAS_FREE_ERROR, {
+              errorType: ORDER_ERROR_TYPES.userHasFreeAddress,
+            });
+            return this.updateOrderStatus(orderId);
+          }
+
           let partnerDomainOwner = false;
           if (
             ((data && data.isNoProfileFlow) ||
@@ -1273,7 +1306,7 @@ class OrdersJob extends CommonJob {
           if (
             orderItem.processor === Payment.PROCESSOR.FIO &&
             !hasSignedTx &&
-            !domainOwner
+            !isFreePartnerFioHandle
           ) {
             logger.error(NO_REQUIRED_SIGNED_TX);
 
@@ -1313,7 +1346,17 @@ class OrdersJob extends CommonJob {
             const isAllowedAction =
               action === GenericAction.renewFioDomain ||
               action === GenericAction.addBundledTransactions;
-            if (isDuplicateTxError(result) && isPaid && isAllowedAction) {
+            // The user already has the tokens for this signed tx. Do not send them again or refund
+            const isDuplicateWithTokensSent =
+              isDuplicateTxError(result) &&
+              hasSignedTx &&
+              orderItem.processor !== Payment.PROCESSOR.FIO;
+            if (
+              isDuplicateTxError(result) &&
+              isPaid &&
+              isAllowedAction &&
+              !isDuplicateWithTokensSent
+            ) {
               const currentRetries = await getDuplicateRetryCount(
                 blockchainTransactionId,
               );
@@ -1353,7 +1396,10 @@ class OrdersJob extends CommonJob {
             await this.handleFail(orderItem, notes, { code, ...errorData });
 
             // Refund order payment for fio action. Do not refund if system sent tokens to user's wallet to execute signed tx
-            if (code !== ERROR_CODES.SINGED_TX_XTOKENS_REFUND_SKIP) {
+            if (
+              code !== ERROR_CODES.SINGED_TX_XTOKENS_REFUND_SKIP &&
+              !isDuplicateWithTokensSent
+            ) {
               // If we skipped the inline ACTION_REFUND inside executeOrderItemAction due to duplicate handling,
               // and we have reached max retries, create the ACTION_REFUND here as well for accounting symmetry.
               if (isDuplicateTxError(result) && isPaid) {

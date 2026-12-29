@@ -3,7 +3,14 @@ import crypto from 'crypto';
 import superagent from 'superagent';
 
 import fetch from 'node-fetch';
-import { Account, FIOSDK, fioConstants, GenericAction } from '@fioprotocol/fiosdk';
+import {
+  Account,
+  allRules,
+  FIOSDK,
+  fioConstants,
+  GenericAction,
+  validate,
+} from '@fioprotocol/fiosdk';
 
 import { FioApiUrl } from '../models/FioApiUrl.mjs';
 import { Var } from '../models/Var.mjs';
@@ -851,12 +858,24 @@ class Fio {
     return !!data;
   }
 
+  validateFioDomain(domain) {
+    return (
+      typeof domain === 'string' &&
+      domain.length <= 62 &&
+      validate({ fioDomain: domain }, { fioDomain: allRules.fioDomain }).isValid
+    );
+  }
+
   async validateFioAddress(address, domain) {
     const publicFioSDK = await this.getPublicFioSDK();
 
+    // The fioAddress rule matches line by line, so each part is also checked as a whole
     if (
+      !address ||
       address.length > 36 ||
+      !this.validateFioDomain(domain) ||
       address.length + domain.length > 63 ||
+      !validate({ fioName: address }, { fioName: allRules.fioName }).isValid ||
       !publicFioSDK.validateFioAddress(`${address}${FIO_ADDRESS_DELIMITER}${domain}`)
     ) {
       this.logError({

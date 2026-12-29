@@ -1,6 +1,7 @@
 import superagent from 'superagent';
 
 import Base from '../Base';
+import { FioApiUrl } from '../../models';
 
 import { MINUTE_MS, SECOND_MS } from '../../config/constants';
 import logger from '../../logger';
@@ -21,6 +22,12 @@ export default class CheckServerTime extends Base {
   async execute({ fioApiUrls }) {
     // Normalize fioApiUrls to always be an array
     const urlsArray = Array.isArray(fioApiUrls) ? fioApiUrls : [fioApiUrls];
+    // Call only the API nodes that we serve to the client
+    const knownUrls = new Set(
+      (await FioApiUrl.findAll({ attributes: ['url'], where: { url: urlsArray } })).map(
+        ({ url }) => url,
+      ),
+    );
     const checkedUrls = [];
     const checkUrl = async (apiUrl, index) => {
       try {
@@ -36,7 +43,9 @@ export default class CheckServerTime extends Base {
         logger.error(err.message);
       }
     };
-    await Promise.allSettled(urlsArray.map((url, i) => checkUrl(url, i)));
+    await Promise.allSettled(
+      urlsArray.filter(url => knownUrls.has(url)).map((url, i) => checkUrl(url, i)),
+    );
 
     return {
       data: checkedUrls.filter(Boolean),

@@ -30,6 +30,17 @@ export function convertFioPrices(nativeFio, roe) {
   };
 }
 
+export const isCartItemNameValid = async ({ address, domain, type }) => {
+  if (!address) {
+    return (
+      [CART_ITEM_TYPE.DOMAIN, CART_ITEM_TYPE.DOMAIN_RENEWAL].includes(type) &&
+      fioApi.validateFioDomain(domain)
+    );
+  }
+
+  return fioApi.validateFioAddress(address, domain);
+};
+
 export const handlePriceForMultiYearItems = ({
   includeAddress,
   prices,
@@ -251,8 +262,15 @@ export const handleFreeItems = ({
       !existingRegularDomain.isPremium &&
       (!userHasFreeAddress || (userHasFreeAddress && !userHasFreeAddress.length)) &&
       !isCartHasFreeItemsOnDomains;
-    // Defines if user can have free fch with twitter or metamask domain
-    const fioAccountFree = !existingDomain && !!freeDomainToOwner[domain];
+    const isCartHasFreeItemOnDomain = otherCartItems.some(
+      otherItem => otherItem.domain === domain && otherItem.isFree,
+    );
+    // Defines if user can have free fch with twitter or metamask domain. One per user on each domain
+    const fioAccountFree =
+      !existingDomain &&
+      !!freeDomainToOwner[domain] &&
+      !isFreeAddressOnDomainExist &&
+      !isCartHasFreeItemOnDomain;
     // Defines if user can have additional free FCH for ref profile
     const additionalFreeFCH =
       existingIsFirstRegFreeDomain &&
@@ -365,6 +383,13 @@ export const cartItemsToOrderItems = async ({
     renewDomain: renewDomainPrice,
   } = prices;
   const orderItems = [];
+
+  for (const cartItem of cartItems) {
+    if (!(await isCartItemNameValid(cartItem))) {
+      throw new Error(`Cart item ${cartItem.type} has an invalid FIO name`);
+    }
+  }
+
   cartItems = handleFreeItems({
     cartItems,
     domainsList,

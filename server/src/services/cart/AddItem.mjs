@@ -13,6 +13,7 @@ import {
   handleFreeCartAddItem,
   handleFioHandleCartItemsWithCustomDomain,
   getItemCost,
+  isCartItemNameValid,
 } from '../../utils/cart.mjs';
 import {
   isCartItemDuplicateRegistration,
@@ -30,6 +31,8 @@ import { checkPrices } from '../../utils/prices.mjs';
 import { getExistUsersByPublicKeyOrCreateNew } from '../../utils/user.mjs';
 import { normalizeFioHandle } from '../../utils/fio.mjs';
 import { Domain } from '../../models/Domain.mjs';
+
+const ITEM_ID_SUFFIX = /^-[a-z]+-\d+$/;
 
 export default class AddItem extends Base {
   static get validationRules() {
@@ -82,6 +85,16 @@ export default class AddItem extends Base {
     };
   }
 
+  // Item id is the FIO name with an optional "-action-timestamp" suffix
+  isItemIdValid({ id, address, domain }) {
+    const fioName = fioApi.setFioName(address, domain);
+
+    return (
+      id === fioName ||
+      (id.startsWith(fioName) && ITEM_ID_SUFFIX.test(id.slice(fioName.length)))
+    );
+  }
+
   checkForDuplicateItem(newItem, existingItems) {
     const { id, type, address, domain } = newItem;
 
@@ -101,7 +114,7 @@ export default class AddItem extends Base {
   async execute({ item, publicKey, token, refCode }) {
     try {
       let newItem = this.setNewItemProps(item);
-      const { address, domain, type } = newItem;
+      const { domain, type } = newItem;
 
       const userId = this.context.id || null;
       const guestId = this.context.guestId || null;
@@ -115,11 +128,7 @@ export default class AddItem extends Base {
         });
       }
 
-      if (
-        (type === CART_ITEM_TYPE.ADDRESS ||
-          type === CART_ITEM_TYPE.ADDRESS_WITH_CUSTOM_DOMAIN) &&
-        !(await fioApi.validateFioAddress(address, domain))
-      ) {
+      if (!(await isCartItemNameValid(newItem)) || !this.isItemIdValid(newItem)) {
         throw new X({
           code: 'SERVER_ERROR',
           fields: {

@@ -3,6 +3,7 @@ import Base from '../Base';
 import { AdminUser, ReferrerProfile, User, Wallet } from '../../models';
 import { USER_PROFILE_TYPE, WALLET_CREATED_FROM } from '../../config/constants';
 import { DEFAULT_LIMIT, MAX_LIMIT } from '../../constants/general.mjs';
+import { isValidTimeZone } from '../../utils/time-zone.mjs';
 
 export default class UsersList extends Base {
   static get requiredPermissions() {
@@ -110,7 +111,13 @@ export default class UsersList extends Base {
 
     return {
       data: {
-        users: users.map(user => user.json()).filter(user => user.id !== this.context.id),
+        users: users
+          .map(user => user.json())
+          .filter(user => user.id !== this.context.id)
+          .map(user => ({
+            ...user,
+            timeZone: isValidTimeZone(user.timeZone) ? user.timeZone : '',
+          })),
         maxCount: usersCount,
       },
     };

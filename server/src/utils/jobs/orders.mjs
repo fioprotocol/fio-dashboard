@@ -1,8 +1,13 @@
+import { GenericAction } from '@fioprotocol/fiosdk';
+import Sequelize from 'sequelize';
+
 import {
   BlockchainTransaction,
   BlockchainTransactionEventLog,
+  Order,
   OrderItem,
   OrderItemStatus,
+  Payment,
   Var,
 } from '../../models/index.mjs';
 import { VARS_KEYS } from '../../config/constants.js';
@@ -231,4 +236,43 @@ export const getDuplicateRetryCount = async blockchainTransactionId => {
     logger.error('Get duplicate retry count failed', e);
     return 0;
   }
+};
+
+// Checks if the user already has a free FIO Handle on the item's domain. Registered and pending
+// items count, and so do paid items that are waiting in the queue before this one.
+export const hasFreePartnerFioHandle = async ({ id, domain, userId }) => {
+  const existingItem = await OrderItem.findOne({
+    attributes: ['id'],
+    where: {
+      id: { [Sequelize.Op.ne]: id },
+      action: GenericAction.registerFioAddress,
+      domain,
+      price: '0',
+    },
+    include: [
+      { model: Order, attributes: ['id'], where: { userId }, required: true },
+      {
+        model: OrderItemStatus,
+        attributes: ['id'],
+        where: {
+          [Sequelize.Op.or]: [
+            {
+              txStatus: [
+                BlockchainTransaction.STATUS.PENDING,
+                BlockchainTransaction.STATUS.SUCCESS,
+              ],
+            },
+            {
+              txStatus: BlockchainTransaction.STATUS.READY,
+              paymentStatus: Payment.STATUS.COMPLETED,
+              orderItemId: { [Sequelize.Op.lt]: id },
+            },
+          ],
+        },
+        required: true,
+      },
+    ],
+  });
+
+  return !!existingItem;
 };

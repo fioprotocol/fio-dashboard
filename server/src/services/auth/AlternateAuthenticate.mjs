@@ -30,7 +30,7 @@ export default class AuthAlternateAuthenticate extends Base {
             publicKey: ['required', 'string'],
             referrerCode: ['string'],
             signature: ['required', 'string'],
-            timeZone: ['string'],
+            timeZone: ['string', 'time_zone'],
           },
         },
       ],
