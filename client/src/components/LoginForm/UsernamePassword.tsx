@@ -28,6 +28,11 @@ import { LoginFailure } from '../../types';
 
 import classes from './LoginForm.module.scss';
 
+const CAPTCHA_FAILED_MESSAGE =
+  'The captcha was not solved correctly. Please sign in again to get a new captcha.';
+// Time for the "success" message to arrive after the captcha page has moved to its result page
+const CAPTCHA_RESULT_TIMEOUT = 2000;
+
 type FormValues = {
   email: string;
   password: string;
@@ -72,6 +77,11 @@ const UsernamePassword: React.FC<Props> = props => {
   const [showiframeLoader, toggleShowiframeLoader] = useState(true);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const captchaPageLoadedRef = useRef(false);
+  const captchaPassedRef = useRef(false);
+  const captchaResultTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const metaMaskProvider = useMetaMaskProvider();
   const isMetaMask = !!metaMaskProvider;
 
@@ -96,9 +106,48 @@ const UsernamePassword: React.FC<Props> = props => {
     toggleShowiframeLoader(true);
   }, [resetFormErrors, resetLoginFailure]);
 
+  const clearCaptchaResultTimer = useCallback(() => {
+    if (captchaResultTimerRef.current)
+      clearTimeout(captchaResultTimerRef.current);
+    captchaResultTimerRef.current = null;
+  }, []);
+
+  // Return to the form. The next submit has no challengeId, so Edge creates a new captcha
+  const onCaptchaFailed = useCallback(() => {
+    clearCaptchaResultTimer();
+    onBackClick();
+    setAlternativeLoginErrorToParentsComponent(CAPTCHA_FAILED_MESSAGE);
+  }, [
+    clearCaptchaResultTimer,
+    onBackClick,
+    setAlternativeLoginErrorToParentsComponent,
+  ]);
+
   const onIframeLoad = useCallback(() => {
     toggleShowiframeLoader(false);
-  }, []);
+
+    if (!captchaPageLoadedRef.current) {
+      captchaPageLoadedRef.current = true;
+      return;
+    }
+
+    if (captchaPassedRef.current) return;
+
+    // The captcha page moves to a result page when it is done. We cannot read the address of
+    // that page, so a result page without the "success" message means a failure
+    clearCaptchaResultTimer();
+    captchaResultTimerRef.current = setTimeout(
+      onCaptchaFailed,
+      CAPTCHA_RESULT_TIMEOUT,
+    );
+  }, [clearCaptchaResultTimer, onCaptchaFailed]);
+
+  useEffect(() => {
+    captchaPageLoadedRef.current = false;
+    captchaPassedRef.current = false;
+
+    return clearCaptchaResultTimer;
+  }, [challengeId, clearCaptchaResultTimer]);
 
   useEffect(() => {
     if (currentForm && !isEmpty(edgeLoginFailure)) {
@@ -152,9 +201,13 @@ const UsernamePassword: React.FC<Props> = props => {
       const { captchaResult } = data || {};
 
       if (data && captchaResult) {
-        if (captchaResult.toLowerCase() === 'success') {
+        if (String(captchaResult).toLowerCase() === 'success') {
+          captchaPassedRef.current = true;
+          clearCaptchaResultTimer();
           currentForm.submit();
           resetFormErrors();
+        } else {
+          onCaptchaFailed();
         }
       }
     };
@@ -167,13 +220,16 @@ const UsernamePassword: React.FC<Props> = props => {
   }, [
     challengeId,
     challengeUri,
+    clearCaptchaResultTimer,
     currentForm,
+    onCaptchaFailed,
     resetFormErrors,
     resetLoginFailure,
   ]);
 
   const handleSubmit = (values: FormValues) => {
     const { email, password } = values;
+    setAlternativeLoginErrorToParentsComponent(null);
     onSubmit({
       email,
       password,
