@@ -58,6 +58,7 @@ import {
   isDuplicateTxError,
   rescheduleItemReady,
   getDuplicateRetryCount,
+  hasFreePartnerFioHandle,
 } from '../utils/jobs/orders.mjs';
 
 const ERROR_CODES = {
@@ -273,6 +274,14 @@ class OrdersJob extends CommonJob {
       const payment = await Payment.findOne({
         where: { id: orderItemProps.paymentId },
       });
+
+      // FIO orders are paid by the user directly on chain, so there is nothing to give back
+      if (payment.processor === Payment.PROCESSOR.FIO) {
+        logger.info(
+          `REFUND SKIPPED ORDER ITEM ${orderItemProps.id}. ${Payment.PROCESSOR.FIO} payment`,
+        );
+        return;
+      }
 
       let price;
       let nativePrice = null;
@@ -1236,6 +1245,19 @@ class OrdersJob extends CommonJob {
           // Check if fee/roe changed and handle changes
           if (!useDomainOwnerAuthParams) await this.checkPriceChanges(orderItem, roe);
 
+          const isFreePartnerFioHandle =
+            useDomainOwnerAuthParams && (!price || price === '0');
+
+          // One free FIO Handle per user on each partner domain
+          if (isFreePartnerFioHandle && (await hasFreePartnerFioHandle(orderItem))) {
+            logger.error(USER_HAS_FREE_ERROR);
+
+            await this.handleFail(orderItem, USER_HAS_FREE_ERROR, {
+              errorType: ORDER_ERROR_TYPES.userHasFreeAddress,
+            });
+            return this.updateOrderStatus(orderId);
+          }
+
           let partnerDomainOwner = false;
           if (
             ((data && data.isNoProfileFlow) ||
@@ -1273,7 +1295,7 @@ class OrdersJob extends CommonJob {
           if (
             orderItem.processor === Payment.PROCESSOR.FIO &&
             !hasSignedTx &&
-            !domainOwner
+            !isFreePartnerFioHandle
           ) {
             logger.error(NO_REQUIRED_SIGNED_TX);
 
