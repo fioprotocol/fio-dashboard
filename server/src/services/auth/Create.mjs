@@ -31,7 +31,7 @@ export default class AuthCreate extends Base {
       signatures: [{ list_of: 'string' }],
       challenge: ['string'],
       referrerCode: ['string'],
-      timeZone: ['string'],
+      timeZone: ['string', 'time_zone'],
       edgeWallets: [
         {
           list_of_objects: [
