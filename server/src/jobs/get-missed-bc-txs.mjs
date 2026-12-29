@@ -1,7 +1,5 @@
 import '../db';
 
-import { GenericAction } from '@fioprotocol/fiosdk';
-
 import {
   OrderItem,
   OrderItemStatus,
@@ -18,6 +16,7 @@ import { VARS_KEYS } from '../config/constants';
 import { fioApi } from '../external/fio.mjs';
 import FioHistory from '../external/fio-history.mjs';
 import { buildAccountsListForSearch } from '../utils/fio.mjs';
+import { filterOrderItemActions } from '../utils/missed-txs.mjs';
 
 import logger from '../logger.mjs';
 
@@ -64,18 +63,16 @@ async function searchMultipleTransactionsInHistory({
         });
 
         if (accountHistoryActions && accountHistoryActions.actions) {
-          for (const txAction of accountHistoryActions.actions) {
-            const { act, timestamp, block_num, trx_id } = txAction;
+          const orderItemActions = filterOrderItemActions({
+            historyActions: accountHistoryActions.actions,
+            action,
+            fioName,
+            domain,
+            excludeTxIds,
+          });
 
-            // Skip if transaction is already claimed in current session
-            if (excludeTxIds.includes(trx_id)) {
-              if (loggerPrefix) {
-                logger.info(
-                  `${loggerPrefix} Skipping session-claimed transaction: ${trx_id}`,
-                );
-              }
-              continue;
-            }
+          for (const txAction of orderItemActions) {
+            const { act, timestamp, block_num, trx_id } = txAction;
 
             // Check database for existing transaction (lazy check)
             const existingTx = await isTransactionAlreadyClaimed(trx_id);
@@ -104,43 +101,12 @@ async function searchMultipleTransactionsInHistory({
               continue;
             }
 
-            // Check if this transaction matches our criteria
-            const isMatch = (() => {
-              switch (action) {
-                case GenericAction.registerFioAddress:
-                case GenericAction.registerFioDomainAddress:
-                  return (
-                    act.data &&
-                    act.data.fio_address &&
-                    act.data.fio_address.toLowerCase() === fioName.toLowerCase()
-                  );
-                case GenericAction.registerFioDomain:
-                case GenericAction.renewFioDomain:
-                  return (
-                    act.data &&
-                    act.data.fio_domain &&
-                    act.data.fio_domain.toLowerCase() === domain.toLowerCase()
-                  );
-                case GenericAction.addBundledTransactions:
-                  // For addBundledTransactions, match on fio_address
-                  return (
-                    act.data &&
-                    act.data.fio_address &&
-                    act.data.fio_address.toLowerCase() === fioName.toLowerCase()
-                  );
-                default:
-                  return false;
-              }
-            })();
-
-            if (isMatch) {
-              foundTransactions.push({
-                block_num,
-                timestamp,
-                trx_id,
-                act,
-              });
-            }
+            foundTransactions.push({
+              block_num,
+              timestamp,
+              trx_id,
+              act,
+            });
           }
         }
       } catch (error) {
