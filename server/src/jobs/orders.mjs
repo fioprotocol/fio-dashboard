@@ -1123,7 +1123,18 @@ class OrdersJob extends CommonJob {
           paidPermission,
         } = orderItem;
 
-        const hasSignedTx = data && !!data.signedTx;
+        let hasSignedTx = data && !!data.signedTx;
+
+        // In card and crypto orders we send FIO tokens to the user to execute a signed tx.
+        // The user did not pay for a free item, so the system registers it without tokens transfer
+        if (
+          hasSignedTx &&
+          (!price || price === '0') &&
+          orderItem.processor !== Payment.PROCESSOR.FIO
+        ) {
+          hasSignedTx = false;
+          orderItem.data = { ...data, signedTx: null };
+        }
 
         this.postMessage(`Processing item id - ${id}`);
 
